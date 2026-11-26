@@ -353,15 +353,38 @@ export class ObservabilityStack extends cdk.Stack {
       DOCTOR_SENTINEL_AUTH_ALLOW_ALL: 'false',
       OTEL_GO_DISABLED_INSTRUMENTATIONS: 'nethttp,grpc',
     };
+    // FCB is the built-in default notification receiver. It only activates when
+    // an fcm-bridge backend is supplied; otherwise leave the built-in fallback
+    // disabled so AWS deployments keep their existing routing.
+    const fcbBackendURL = (process.env.DOCTOR_SENTINEL_FCB_BACKEND_URL ?? '').trim();
+    sentinelEnv.DOCTOR_SENTINEL_DEFAULT_RECEIVER =
+      process.env.DOCTOR_SENTINEL_DEFAULT_RECEIVER ?? (fcbBackendURL ? 'fcb' : '');
+    if (fcbBackendURL) {
+      sentinelEnv.DOCTOR_SENTINEL_FCB_BACKEND_URL = fcbBackendURL;
+      sentinelEnv.DOCTOR_SENTINEL_FCB_ENABLED = process.env.DOCTOR_SENTINEL_FCB_ENABLED ?? 'true';
+    }
+    if (process.env.DOCTOR_SENTINEL_FCB_DEFAULT_TOPIC) {
+      sentinelEnv.DOCTOR_SENTINEL_FCB_DEFAULT_TOPIC = process.env.DOCTOR_SENTINEL_FCB_DEFAULT_TOPIC;
+    }
+    if (process.env.DOCTOR_SENTINEL_FCB_TIMEOUT) {
+      sentinelEnv.DOCTOR_SENTINEL_FCB_TIMEOUT = process.env.DOCTOR_SENTINEL_FCB_TIMEOUT;
+    }
     const sentinelGuardianHMAC = new secretsmanager.Secret(this, 'SentinelGuardianHMAC', {
       secretName: 'strata/doctor/sentinel-guardian-hmac',
       description: 'HMAC secret for Guardian -> Sentinel alert intake',
       generateSecretString: { excludePunctuation: true, passwordLength: 48 },
     });
     sentinelGuardianHMAC.grantRead(execRole);
+    const sentinelFCBWebhook = new secretsmanager.Secret(this, 'SentinelFCBWebhook', {
+      secretName: 'strata/doctor/sentinel-fcb-webhook',
+      description: 'HMAC secret for Doctor Sentinel -> fcm-bridge FCB delivery',
+      generateSecretString: { excludePunctuation: true, passwordLength: 48 },
+    });
+    sentinelFCBWebhook.grantRead(execRole);
     const sentinelSecrets: Record<string, ecs.Secret> = {
       DOCTOR_MONOFS_TOKEN: ecs.Secret.fromSecretsManager(props.monofsToken),
       DOCTOR_SENTINEL_GUARDIAN_HMAC_SECRET: ecs.Secret.fromSecretsManager(sentinelGuardianHMAC),
+      DOCTOR_SENTINEL_FCB_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(sentinelFCBWebhook),
     };
     if (props.awsReadEndpoint) {
       sentinelEnv.DOCTOR_SENTINEL_AWS_ENABLED = 'true';
@@ -400,6 +423,10 @@ export class ObservabilityStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'SentinelGuardianHMACSecretArn', {
       value: sentinelGuardianHMAC.secretArn,
       description: 'Configure Guardian notifications with a webhook to Sentinel using this HMAC secret',
+    });
+    new cdk.CfnOutput(this, 'SentinelFCBWebhookSecretArn', {
+      value: sentinelFCBWebhook.secretArn,
+      description: 'Configure the fcm-bridge FCB backend with this Sentinel webhook HMAC secret',
     });
 
     // Public Doctor shares the Strata ALB through a dedicated :8080 listener.
