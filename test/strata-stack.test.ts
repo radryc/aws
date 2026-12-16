@@ -901,4 +901,64 @@ describe('StrataStack', () => {
       }
     }
   });
+
+  test('wires STRATA_TLS_PQC and optional pqSecretArn on ECS tasks', () => {
+    const pqArn = `arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:strata-pq-AbCdEf`;
+    const { stack } = makeStack('PqStack', {
+      tlsPqc: 'required',
+      pqSecretArn: pqArn,
+      pqRequireCommitSig: true,
+    });
+    const template = Template.fromStack(stack);
+
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', {
+      Family: 'monofs-router',
+      ContainerDefinitions: Match.arrayWith([
+        Match.objectLike({
+          Name: 'monofs-router',
+          Environment: Match.arrayWith([
+            { Name: 'STRATA_TLS_PQC', Value: 'required' },
+            { Name: 'MONOFS_PQ_REQUIRE_COMMIT_SIG', Value: 'true' },
+          ]),
+          Secrets: Match.arrayWith([
+            Match.objectLike({ Name: 'MONOFS_PQ_KEM_KEY_JSON' }),
+            Match.objectLike({ Name: 'MONOFS_PQ_WRAPPED_DEK_B64' }),
+            Match.objectLike({ Name: 'MONOFS_PQ_VERIFY_KEYS_JSON' }),
+          ]),
+        }),
+      ]),
+    });
+
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', {
+      Family: 'monofs-fetcher',
+      ContainerDefinitions: Match.arrayWith([
+        Match.objectLike({
+          Name: 'monofs-fetcher',
+          Environment: Match.arrayWith([
+            { Name: 'STRATA_TLS_PQC', Value: 'required' },
+          ]),
+          Secrets: Match.arrayWith([
+            Match.objectLike({ Name: 'MONOFS_PQ_KEM_KEY_JSON' }),
+            Match.objectLike({ Name: 'MONOFS_PQ_WRAPPED_DEK_B64' }),
+          ]),
+        }),
+      ]),
+    });
+
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', {
+      Family: 'guardiand',
+      ContainerDefinitions: Match.arrayWith([
+        Match.objectLike({
+          Name: 'guardiand',
+          Environment: Match.arrayWith([
+            { Name: 'STRATA_TLS_PQC', Value: 'required' },
+          ]),
+        }),
+      ]),
+    });
+  });
+
+  test('rejects invalid tlsPqc policy', () => {
+    expect(() => makeStack('BadPqStack', { tlsPqc: 'invalid' })).toThrow(/Invalid tlsPqc policy/);
+  });
 });

@@ -142,4 +142,33 @@ describe('ObservabilityStack', () => {
     ]));
     template.hasOutput('DoctorAccessMode', { Value: 'enforce' });
   });
+
+  test('sets STRATA_TLS_PQC on Doctor and OTLP gateway containers', () => {
+    const app = new cdk.App();
+    const strata = new StrataStack(app, 'ObsPqStrata', {
+      env: { account: ACCOUNT, region: REGION },
+    });
+    const obs = new ObservabilityStack(app, 'ObsPqStack', {
+      env: { account: ACCOUNT, region: REGION },
+      vpc: strata.vpc,
+      cluster: strata.cluster,
+      serviceConnectNamespace: strata.cloudMapNs,
+      monofsSg: strata.monofsSg,
+      vpcSubnets: strata.privateSubnets,
+      monofsToken: strata.monofsToken,
+      monofsRouterSvc: strata.monofsRouterSvc,
+      tlsPqc: 'required',
+    });
+    const template = Template.fromStack(obs);
+    for (const family of ['doctor-ingest', 'doctor-query', 'doctor-sentinel', 'guardian-otlp-gateway']) {
+      template.hasResourceProperties('AWS::ECS::TaskDefinition', {
+        Family: family,
+        ContainerDefinitions: Match.arrayWith([
+          Match.objectLike({
+            Environment: Match.arrayWith([{ Name: 'STRATA_TLS_PQC', Value: 'required' }]),
+          }),
+        ]),
+      });
+    }
+  });
 });

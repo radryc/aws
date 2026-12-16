@@ -26,6 +26,12 @@ export interface StrataStackProps extends cdk.StackProps {
   acmCertificateArn?: string;
   /** When true, require MFA on the Cognito UserPool (default: true / MFA REQUIRED). */
   requireMfa?: boolean;
+  /** Post-quantum TLS 1.3 key-exchange policy: off | preferred | required (default: preferred). */
+  tlsPqc?: 'off' | 'preferred' | 'required';
+  /** Optional Secrets Manager ARN holding JSON keys at-rest.kem.json, at-rest.dek.wrapped.b64, verifier.json. */
+  pqSecretArn?: string;
+  /** Require hybrid Ed25519+ML-DSA-65 commit signatures on MonoFS source pushes. */
+  pqRequireCommitSig?: boolean;
 }
 
 export class StrataStack extends cdk.Stack {
@@ -73,6 +79,14 @@ export class StrataStack extends cdk.Stack {
     const requireMfa = props?.requireMfa ?? ctxBool('requireMfa', true);
     const rawCertArn = props?.acmCertificateArn ?? ctx('acmCertificateArn', undefined);
     const acmCertificateArn = rawCertArn ? String(rawCertArn).trim() || undefined : undefined;
+    const rawTlsPqc = String(props?.tlsPqc ?? ctx('tlsPqc', 'preferred')).trim().toLowerCase();
+    if (rawTlsPqc !== 'off' && rawTlsPqc !== 'preferred' && rawTlsPqc !== 'required') {
+      throw new Error(`Invalid tlsPqc policy "${rawTlsPqc}" (expected off, preferred, or required)`);
+    }
+    const tlsPqc = rawTlsPqc as 'off' | 'preferred' | 'required';
+    const rawPqSecretArn = props?.pqSecretArn ?? ctx('pqSecretArn', undefined);
+    const pqSecretArn = rawPqSecretArn ? String(rawPqSecretArn).trim() || undefined : undefined;
+    const pqRequireCommitSig = props?.pqRequireCommitSig ?? ctxBool('pqRequireCommitSig', false);
 
     const serverCount = ctx('serverCount', 1);
     const routerCount = ctx('routerCount', 1);
@@ -334,6 +348,12 @@ export class StrataStack extends cdk.Stack {
     });
     encryptionKey.grantRead(monofsExecRole);
     monofsToken.grantRead(monofsExecRole);
+    const pqSecret = pqSecretArn
+      ? secretsmanager.Secret.fromSecretCompleteArn(this, 'StrataPqSecret', pqSecretArn)
+      : undefined;
+    if (pqSecret) {
+      pqSecret.grantRead(monofsExecRole);
+    }
 
     const monofsTaskRole = new iam.Role(this, 'MonofsTaskRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -702,6 +722,7 @@ export class StrataStack extends cdk.Stack {
           OTEL_RESOURCE_ATTRIBUTES: 'service.alias=monofs-server,guardian.partition=monofs,guardian.intent=monofs-storage,guardian.asset=monofs-server,guardian.asset.type=Compute,guardian.identity.kind=platform',
           MONOFS_OTEL_INSECURE: 'true',
           MONOFS_OTEL_METRIC_INTERVAL: '30s',
+          STRATA_TLS_PQC: tlsPqc,
         },
         secrets: {
           MONOFS_ENCRYPTION_KEY: ecs.Secret.fromSecretsManager(encryptionKey),
@@ -763,16 +784,23 @@ export class StrataStack extends cdk.Stack {
         },
       });
 
+      const fetcherSecrets: Record<string, ecs.Secret> = {
+        MONOFS_ENCRYPTION_KEY: ecs.Secret.fromSecretsManager(encryptionKey),
+      };
+      if (pqSecret) {
+        fetcherSecrets.MONOFS_PQ_KEM_KEY_JSON = ecs.Secret.fromSecretsManager(pqSecret, 'at-rest.kem.json');
+        fetcherSecrets.MONOFS_PQ_WRAPPED_DEK_B64 = ecs.Secret.fromSecretsManager(pqSecret, 'at-rest.dek.wrapped.b64');
+      }
+
       const container = taskDef.addContainer('monofs-fetcher', {
         image: monofsFetcherImage,
         logging: logDriver,
         environment: {
           MONOFS_S3_BUCKET: blobBucket.bucketName,
           MONOFS_S3_REGION: region,
+          STRATA_TLS_PQC: tlsPqc,
         },
-        secrets: {
-          MONOFS_ENCRYPTION_KEY: ecs.Secret.fromSecretsManager(encryptionKey),
-        },
+        secrets: fetcherSecrets,
       });
 
       container.addPortMappings(
@@ -822,6 +850,7 @@ export class StrataStack extends cdk.Stack {
         environment: {
           MONOFS_S3_BUCKET: blobBucket.bucketName,
           MONOFS_S3_REGION: region,
+          STRATA_TLS_PQC: tlsPqc,
         },
         secrets: {
           MONOFS_TOKEN: ecs.Secret.fromSecretsManager(monofsToken),
@@ -874,6 +903,9 @@ export class StrataStack extends cdk.Stack {
       const container = taskDef.addContainer('monofs-search', {
         image: monofsSearchImage,
         logging: logDriver,
+        environment: {
+          STRATA_TLS_PQC: tlsPqc,
+        },
         secrets: {
           MONOFS_ENCRYPTION_KEY: ecs.Secret.fromSecretsManager(encryptionKey),
         },
@@ -956,11 +988,19 @@ export class StrataStack extends cdk.Stack {
 
       parts.push('--log-level=warn');
 
-      const routerEnv: Record<string, string> = {};
+      const routerEnv: Record<string, string> = {
+        STRATA_TLS_PQC: tlsPqc,
+        MONOFS_PQ_REQUIRE_COMMIT_SIG: pqRequireCommitSig ? 'true' : 'false',
+      };
       const routerSecrets: Record<string, ecs.Secret> = {
         MONOFS_ENCRYPTION_KEY: ecs.Secret.fromSecretsManager(encryptionKey),
         MONOFS_TOKEN: ecs.Secret.fromSecretsManager(monofsToken),
       };
+      if (pqSecret) {
+        routerSecrets.MONOFS_PQ_KEM_KEY_JSON = ecs.Secret.fromSecretsManager(pqSecret, 'at-rest.kem.json');
+        routerSecrets.MONOFS_PQ_WRAPPED_DEK_B64 = ecs.Secret.fromSecretsManager(pqSecret, 'at-rest.dek.wrapped.b64');
+        routerSecrets.MONOFS_PQ_VERIFY_KEYS_JSON = ecs.Secret.fromSecretsManager(pqSecret, 'verifier.json');
+      }
 
       if (deploySSO && userPool && userPoolClient && cognitoDomain && cognitoClientSecret) {
         const cognitoIssuer = `https://cognito-idp.${region}.amazonaws.com/${userPool.userPoolId}`;
@@ -1088,6 +1128,7 @@ export class StrataStack extends cdk.Stack {
         GUARDIAN_PUSHERS: `local:/.queues/local,aws-${accountId}:/.queues/aws-${accountId}`,
         GUARDIAN_ACCESS_POLICY_PATH: '/.access/envs/dev.yaml',
         GUARDIAN_ACCESS_ENFORCE: 'true',
+        STRATA_TLS_PQC: tlsPqc,
       };
       const guardianSecrets: Record<string, ecs.Secret> = {
         GUARDIAN_MONOFS_TOKEN: ecs.Secret.fromSecretsManager(monofsToken),

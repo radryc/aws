@@ -1242,6 +1242,10 @@ exports[`StrataStack snapshot matches 1`] = `
                 "Name": "GUARDIAN_ACCESS_ENFORCE",
                 "Value": "true",
               },
+              {
+                "Name": "STRATA_TLS_PQC",
+                "Value": "preferred",
+              },
             ],
             "Essential": true,
             "Image": "cdk-test/mock:latest",
@@ -1516,6 +1520,10 @@ exports[`StrataStack snapshot matches 1`] = `
               {
                 "Name": "MONOFS_S3_REGION",
                 "Value": "us-east-1",
+              },
+              {
+                "Name": "STRATA_TLS_PQC",
+                "Value": "preferred",
               },
             ],
             "Essential": true,
@@ -1818,6 +1826,16 @@ exports[`StrataStack snapshot matches 1`] = `
               "--fetcher-addrs=monofs-fetcher:9200",
               "--log-level=warn",
             ],
+            "Environment": [
+              {
+                "Name": "STRATA_TLS_PQC",
+                "Value": "preferred",
+              },
+              {
+                "Name": "MONOFS_PQ_REQUIRE_COMMIT_SIG",
+                "Value": "false",
+              },
+            ],
             "Essential": true,
             "Image": "cdk-test/mock:latest",
             "LogConfiguration": {
@@ -2032,6 +2050,10 @@ exports[`StrataStack snapshot matches 1`] = `
               {
                 "Name": "MONOFS_OTEL_METRIC_INTERVAL",
                 "Value": "30s",
+              },
+              {
+                "Name": "STRATA_TLS_PQC",
+                "Value": "preferred",
               },
             ],
             "Essential": true,
