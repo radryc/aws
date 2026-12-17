@@ -62,6 +62,8 @@ export interface ObservabilityStackProps extends cdk.StackProps {
   gatewayReplicas?: number;
   doctorIngestReplicas?: number;
   doctorQueryReplicas?: number;
+  /** Post-quantum TLS 1.3 key-exchange policy: off | preferred | required (default: preferred). */
+  tlsPqc?: 'off' | 'preferred' | 'required';
 }
 
 /**
@@ -88,6 +90,10 @@ export class ObservabilityStack extends cdk.Stack {
     const gatewayReplicas = props.gatewayReplicas ?? 1;
     const ingestReplicas = props.doctorIngestReplicas ?? 1;
     const queryReplicas = props.doctorQueryReplicas ?? 1;
+    const tlsPqc = (props.tlsPqc ?? 'preferred').toLowerCase();
+    if (tlsPqc !== 'off' && tlsPqc !== 'preferred' && tlsPqc !== 'required') {
+      throw new Error(`Invalid tlsPqc policy "${tlsPqc}" (expected off, preferred, or required)`);
+    }
 
     // MVP uses the existing MonoFS security group so Doctor can reach the
     // router and the gateway can reach Doctor without mutating a StrataStack
@@ -158,6 +164,7 @@ export class ObservabilityStack extends cdk.Stack {
         DOCTOR_METRIC_BUFFER_FLUSH_INTERVAL: '5s',
         DOCTOR_METRIC_BUFFER_WAL_DIR: '/tmp/doctor/metric-buffer',
         OTEL_GO_DISABLED_INSTRUMENTATIONS: 'nethttp,grpc',
+        STRATA_TLS_PQC: tlsPqc,
       },
       secrets: {
         DOCTOR_MONOFS_TOKEN: ecs.Secret.fromSecretsManager(props.monofsToken),
@@ -209,6 +216,7 @@ export class ObservabilityStack extends cdk.Stack {
       DOCTOR_GUARDIAN_API_URL: 'http://guardiand:8090',
       DOCTOR_SENTINEL_URL: 'http://doctor-sentinel:18082',
       OTEL_GO_DISABLED_INSTRUMENTATIONS: 'nethttp,grpc',
+      STRATA_TLS_PQC: tlsPqc,
     };
     if (props.federationEnabled) {
       queryEnv.DOCTOR_FEDERATION_ENABLED = 'true';
@@ -352,6 +360,7 @@ export class ObservabilityStack extends cdk.Stack {
       // production once partition-access headers are wired end to end.
       DOCTOR_SENTINEL_AUTH_ALLOW_ALL: 'false',
       OTEL_GO_DISABLED_INSTRUMENTATIONS: 'nethttp,grpc',
+      STRATA_TLS_PQC: tlsPqc,
     };
     // FCB is the built-in default notification receiver. It only activates when
     // an fcm-bridge backend is supplied; otherwise leave the built-in fallback
@@ -574,6 +583,7 @@ export class ObservabilityStack extends cdk.Stack {
       environment: {
         AOT_CONFIG_CONTENT: JSON.stringify(gatewayConfig),
         AWS_REGION: region,
+        STRATA_TLS_PQC: tlsPqc,
         ...(partition ? { GUARDIAN_OTLP_PARTITION: partition } : {}),
       },
       secrets: {

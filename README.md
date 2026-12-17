@@ -268,6 +268,18 @@ aws secretsmanager put-secret-value \
 
 `EncryptionKeySecretArn` in the stack outputs points at the generated secret.
 
+### Post-quantum encryption (`tlsPqc`, `pqSecretArn`, `pqRequireCommitSig`)
+
+Every ECS container in `StrataStack` and `ObservabilityStack` sets `STRATA_TLS_PQC=preferred` by default (`off | preferred | required`), negotiating hybrid ML-KEM TLS 1.3 (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) when TLS is active. To enforce strict post-quantum TLS and inject a Secrets Manager `strata-pq` JSON secret (`at-rest.kem.json`, `at-rest.dek.wrapped.b64`, `verifier.json`) into MonoFS router and fetcher:
+
+```bash
+npm run deploy -- \
+  -c tlsPqc=required \
+  -c pqSecretArn=arn:aws:secretsmanager:$AWS_REGION:$ACCOUNT:secret:strata-pq-xxxxxx \
+  -c pqRequireCommitSig=true \
+  -c demoUserPassword="$STRATA_DEMO_PASSWORD"
+```
+
 ## Resources Created
 
 | Resource | Details |
